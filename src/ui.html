@@ -1,0 +1,548 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>Fuel Price Watch</title>
+<style>
+  :root {
+    --bg: #0e1014;           /* = main.cpp kBg */
+    --card: #1b1e25;
+    --card2: #22262e;
+    --line: #2a2e36;
+    --ink: #e8ebf0;
+    --muted: #8a909b;
+    --up: #ff8f85;           /* dearer */
+    --down: #7fd4a4;         /* cheaper */
+    --accent: #3d9be9;
+    --f0: #f0b54a; --f1: #4fc3c7; --f2: #a68cff; --f3: #8fb3d9;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); cursor: default;
+         -webkit-user-select: none; user-select: none;
+         font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif; }
+  body.loading { visibility: hidden; }
+  button, input, select { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  select { padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: #15181d; cursor: pointer; }
+  select option { background: var(--card); }
+  .btn { padding: 4px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card2); cursor: pointer; }
+  .btn:hover:not(:disabled) { border-color: #3a404b; background: #282c35; }
+  .btn:disabled { opacity: .4; cursor: default; }
+  .up { color: var(--up); }
+  .down { color: var(--down); }
+  .same { color: var(--muted); }
+
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 18px 8px; }
+  header h1 { margin: 0 auto 0 0; font-size: 16px; font-weight: 650; }
+  main { flex: 1; min-height: 0; overflow: auto; padding: 0 18px 10px; display: flex; flex-direction: column; gap: 12px; }
+  footer { display: flex; align-items: center; gap: 10px; padding: 0 18px 10px; font-size: 12px; color: var(--muted); }
+  footer .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #status { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #status.bad { color: var(--up); }
+  footer .btn { flex: none; }
+
+  #banner { padding: 10px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
+  #banner b { font-size: 16px; font-weight: 650; }
+  #banner span { margin-left: 10px; font-size: 13px; color: var(--muted); }
+  #banner.news { border-color: rgba(61,155,233,.55); background: #142131; }
+  .cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .card { padding: 12px 16px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
+  .fuel { border-top: 3px solid var(--fc); }
+  .fuel .name { font-size: 13px; color: var(--muted); }
+  .fuel .price { font-size: 30px; line-height: 1.2; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .fuel .price small { margin-left: 4px; font-size: 12px; font-weight: 400; color: var(--muted); }
+  .fuel .delta { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .fuel .next { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .card h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; font-size: 14px; font-weight: 650; }
+  .card h3 .right { margin-left: auto; display: flex; gap: 4px; }
+  .seg { padding: 2px 10px; border-radius: 7px; border: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; font-size: 12px; }
+  .seg.on { background: var(--card2); color: var(--ink); border-color: #3a404b; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 4px; font-size: 12px; color: var(--muted); }
+  .legend label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .legend input { accent-color: var(--fc); margin: 0; }
+  .legend .sw { width: 14px; height: 3px; border-radius: 2px; background: var(--fc); }
+  .legend b { color: var(--ink); font-weight: 600; }
+  #chartBox { position: relative; height: 240px; }
+  #chart { display: block; width: 100%; height: 100%; }
+  #chart text { fill: #6f7682; font-size: 11px; font-family: inherit; }
+  #chart .grid { stroke: #23272f; stroke-width: 1; }
+  #chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; }
+  #chart .cursor { stroke: #4a515d; stroke-width: 1; }
+  #tip { position: absolute; top: 6px; pointer-events: none; padding: 6px 10px; border-radius: 8px; background: #23272f; border: 1px solid #3a404b;
+         font-size: 12px; white-space: nowrap; box-shadow: 0 6px 20px rgba(0,0,0,.4); font-variant-numeric: tabular-nums; }
+  #tip div { display: flex; gap: 10px; justify-content: space-between; }
+  #tip i { font-style: normal; color: var(--muted); }
+  .bottom { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { text-align: right; font-weight: 600; font-size: 12px; color: var(--muted); padding: 0 0 4px 10px; }
+  th:first-child { text-align: left; padding-left: 0; }
+  td { padding: 3px 0 3px 10px; text-align: right; white-space: nowrap; border-top: 1px solid #22262e; }
+  td:first-child { text-align: left; padding-left: 0; color: var(--muted); }
+  td small { display: block; font-size: 11px; }
+  tr.future td { background: #142131; }
+  .opt { display: flex; gap: 10px; align-items: flex-start; padding: 4px 0; cursor: pointer; }
+  .opt input { margin-top: 4px; }
+  .opt span small { display: block; font-size: 12px; color: var(--muted); }
+  .opt.off { opacity: .45; cursor: default; }
+  .note { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+  #toast { position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 7px 14px;
+           border-radius: 9px; background: #23272f; border: 1px solid #3a404b; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
+  #toast.bad { background: #3a1f22; border-color: rgba(240,104,106,.5); }
+</style>
+</head>
+<body class="loading">
+<header>
+  <h1 data-t="appName"></h1>
+  <select id="lang" aria-label="Language">
+    <option value="auto" data-t="langAuto"></option>
+    <option value="en">English</option>
+    <option value="zh-TW">繁體中文</option>
+  </select>
+</header>
+<main>
+  <div id="banner" aria-live="polite"><b id="bannerT"></b><span id="bannerS"></span></div>
+  <div class="cards" id="cards"></div>
+  <div class="card">
+    <h3><span data-t="hChart"></span><span class="right" id="ranges"></span></h3>
+    <div class="legend" id="legend"></div>
+    <div id="chartBox"><svg id="chart" aria-hidden="true"></svg><div id="tip" hidden></div></div>
+  </div>
+  <div class="bottom">
+    <div class="card"><h3 data-t="hRecent"></h3><table id="recent"></table></div>
+    <div class="card" id="settings">
+      <h3 data-t="hSettings"></h3>
+      <label class="opt"><input type="checkbox" id="notify"><span><span data-t="notify"></span><small data-t="notifySub"></small></span></label>
+      <label class="opt" id="sameRow"><input type="checkbox" id="notifySame"><span><span data-t="notifySame"></span></span></label>
+      <label class="opt" id="autostartRow"><input type="checkbox" id="autostart"><span><span data-t="autostart"></span><small data-t="autostartSub"></small></span></label>
+    </div>
+  </div>
+</main>
+<footer>
+  <span id="status"></span>
+  <button class="btn" id="checkNow" data-t="checkNow"></button>
+  <button class="btn" id="open" data-t="openCpc"></button>
+  <span class="grow" id="foot"></span>
+</footer>
+<div id="toast" hidden></div>
+<script>
+'use strict';
+// ---------- core (pure: no DOM) ----------
+// tests/core.test.js runs this part (from the line above to the "page" line): keep it free of the
+// DOM and of chrome.webview. Don't change the two marker lines.
+const WORDS = {
+  en: {
+    appName: 'Fuel Price Watch', langAuto: 'Same as Windows',
+    f0: '92 unleaded', f1: '95 unleaded', f2: '98 unleaded', f3: 'Premium diesel', s0: '92', s1: '95', s2: '98', s3: 'Diesel',
+    perLitre: 'NT$/L', vsLast: 'vs the week before: {1}', flat: 'unchanged', nextWeek: 'From {1}: {2} ({3})',
+    bannerNext: 'Next week’s prices are out (from {1}): {2}', bannerNow: 'This week’s prices (from {1})',
+    bannerWhen: 'CPC announces next week’s on {1} around noon.', bannerAwait: 'CPC should have announced the prices from {1}: waiting for them.',
+    sumPetrol: 'petrol {1}', sumDiesel: 'diesel {1}', sumJoin: ', ', up: 'up NT${1}', down: 'down NT${1}', same: 'unchanged',
+    hChart: 'Price history', r3m: '3 months', r1y: '1 year', r3y: '3 years', r10y: '10 years', rall: 'All',
+    legendHL: 'high {1} · low {2}', noData: 'No prices yet.',
+    hRecent: 'Recent weeks', thFrom: 'From',
+    hSettings: 'Settings', notify: 'Tell me when CPC announces next week’s prices',
+    notifySub: 'Closing the window keeps the app in the tray; the notification comes on Sunday around noon. Off: closing the window quits.',
+    notifySame: 'Also when nothing changes', autostart: 'Start with Windows (in the tray)', autostartSub: 'Needs the notification on.',
+    autostartFail: 'Couldn’t change starting with Windows',
+    checkNow: 'Check now', openCpc: 'CPC prices', stChecking: 'Checking for new prices…', stNever: 'Not checked yet', stOk: 'Checked {1}',
+    stFail: 'Couldn’t update ({1}, {2}); trying again later', today: 'today {1}', newPrices: 'New prices from {1}',
+    foot: 'v{1} · CPC’s list prices at its own stations; prices at other stations may differ.',
+    e_timeout: 'timed out', e_dns: 'server not found', e_connect: 'can’t connect', e_tls: 'secure connection failed', e_http: 'server answered {1}',
+    e_net: 'network error {1}', e_parse: 'couldn’t read the prices', e_badurl: 'bad address',
+    wd0: 'Sun', wd1: 'Mon', wd2: 'Tue', wd3: 'Wed', wd4: 'Thu', wd5: 'Fri', wd6: 'Sat',
+  },
+  'zh-TW': {
+    appName: '油價通知', langAuto: '跟隨 Windows',
+    f0: '92 無鉛汽油', f1: '95 無鉛汽油', f2: '98 無鉛汽油', f3: '超級柴油', s0: '92', s1: '95', s2: '98', s3: '柴油',
+    perLitre: '元／公升', vsLast: '比前一週 {1}', flat: '持平', nextWeek: '{1} 起 {2}（{3}）',
+    bannerNext: '下週油價已公布（{1} 起）：{2}', bannerNow: '本週油價（{1} 起）',
+    bannerWhen: '中油預計 {1}中午公布下週油價。', bannerAwait: '中油應已公布 {1} 起的油價，等候資料更新中。',
+    sumPetrol: '汽油{1}', sumDiesel: '柴油{1}', sumJoin: '、', up: '漲 {1} 元', down: '降 {1} 元', same: '不調整',
+    hChart: '價格走勢', r3m: '3 個月', r1y: '1 年', r3y: '3 年', r10y: '10 年', rall: '全部',
+    legendHL: '最高 {1}・最低 {2}', noData: '還沒有油價資料。',
+    hRecent: '最近幾週', thFrom: '起始日',
+    hSettings: '設定', notify: '中油公布下週油價時通知我',
+    notifySub: '關閉視窗後程式留在系統匣，週日中午前後跳出通知。關掉這項，關閉視窗就會結束程式。',
+    notifySame: '油價不調整時也通知', autostart: '登入 Windows 時自動啟動（在系統匣）', autostartSub: '要先開啟油價通知。',
+    autostartFail: '無法變更開機啟動',
+    checkNow: '立即檢查', openCpc: '中油歷史油價', stChecking: '正在檢查新油價…', stNever: '還沒檢查', stOk: '{1} 檢查過',
+    stFail: '無法更新（{1}，{2}），稍後自動再試', today: '今天 {1}', newPrices: '新油價：{1} 起',
+    foot: 'v{1}・中油直營站牌價，其他加油站可能不同，實際以加油站公告為準',
+    e_timeout: '連線逾時', e_dns: '找不到伺服器', e_connect: '無法連線', e_tls: '安全連線失敗', e_http: '伺服器回應 {1}',
+    e_net: '網路錯誤 {1}', e_parse: '看不懂取得的資料', e_badurl: '網址不正確',
+    wd0: '日', wd1: '一', wd2: '二', wd3: '三', wd4: '四', wd5: '五', wd6: '六',
+  },
+};
+let lang = 'en';
+function setLanguage(l) { lang = Object.prototype.hasOwnProperty.call(WORDS, l) ? l : 'en'; }
+function tr(key, ...args) {
+  const s = WORDS[lang][key] !== undefined ? WORDS[lang][key] : WORDS.en[key];
+  if (s === undefined) return key;
+  return s.replace(/\{(\d)\}/g, (m, i) => (args[i - 1] === undefined ? m : String(args[i - 1])));
+}
+
+const FUELS = 4;  // 92, 95, 98, diesel: the order of every row
+const DAY = 86400000, TAIWAN = 8 * 3600000;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// Prices are hundredths of a dollar (3120 = NT$31.2), as in prices.txt.
+function priceText(c) { return (c / 100).toFixed(c % 10 ? 2 : 1); }
+function deltaText(d) { return d === 0 ? '0' : (d > 0 ? '+' : '−') + priceText(Math.abs(d)); }
+function deltaClass(d) { return d > 0 ? 'up' : d < 0 ? 'down' : 'same'; }
+// "up NT$0.3" / "漲 0.3 元", "unchanged".
+function changeWords(d) { return d > 0 ? tr('up', priceText(d)) : d < 0 ? tr('down', priceText(-d)) : tr('same'); }
+
+// Days since 1970 (as main.cpp's), and the date in Taiwan of a time.
+function dayOf(y, m, d) { return Math.floor(Date.UTC(y, m - 1, d) / DAY); }
+function ymdOf(day) { const t = new Date(day * DAY); return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate(), wd: t.getUTCDay() }; }
+function taiwanDay(ms) { return Math.floor((ms + TAIWAN) / DAY); }
+// 'Dec 21' or '12/21'; with the year: 'Dec 21, 2026' or '2026/12/21'.
+function dayText(day, year) {
+  const t = ymdOf(day);
+  if (lang === 'zh-TW') return (year ? t.y + '/' : '') + t.m + '/' + t.d;
+  return MONTHS[t.m - 1] + ' ' + t.d + (year ? ', ' + t.y : '');
+}
+function weekdayText(day) { return dayText(day) + (lang === 'zh-TW' ? '（' + tr('wd' + ymdOf(day).wd) + '）' : ' (' + tr('wd' + ymdOf(day).wd) + ')'); }
+
+// The rows from main.cpp ([day, 92, 95, 98, diesel], oldest first), checked again.
+function normalizeRows(list) {
+  const out = [];
+  for (const r of Array.isArray(list) ? list : []) {
+    if (!Array.isArray(r) || r.length !== 1 + FUELS || !r.every(v => Number.isInteger(v) && v >= 0)) continue;
+    if (out.length && r[0] <= out[out.length - 1][0]) continue;
+    out.push(r.slice());
+  }
+  return out;
+}
+// Where the prices stand on `today` (a day): the row in effect, the one before it, and a
+// later one already announced (or null).
+function situation(rows, today) {
+  let i = rows.length - 1;
+  while (i >= 0 && rows[i][0] > today) i--;
+  const next = rows.length && rows[rows.length - 1][0] > today ? rows[rows.length - 1] : null;
+  return { now: i >= 0 ? rows[i] : null, prev: i > 0 ? rows[i - 1] : null, next };
+}
+function deltas(a, b) { const d = []; for (let f = 1; f <= FUELS; f++) d.push(a && b && a[f] && b[f] ? b[f] - a[f] : 0); return d; }
+// "petrol up NT$0.3, diesel down NT$0.2" from the four changes (petrol: 92's).
+function summary(d) { return [tr('sumPetrol', changeWords(d[0])), tr('sumDiesel', changeWords(d[3]))].join(tr('sumJoin')); }
+
+// The Monday whose prices should be out at `ms`: CPC announces them on Sunday at about noon.
+function dueMonday(ms) {
+  const today = taiwanDay(ms), wd = ymdOf(today).wd;
+  const monday = today + (8 - wd) % 7;
+  return announceMs(monday) <= ms ? monday : monday - 7;
+}
+function announceMs(monday) { return monday * DAY - 12 * 3600000 - TAIWAN; }
+
+// The chart: the first day a range shows, ending at `last`.
+const RANGES = { '3m': 91, '1y': 365, '3y': 1096, '10y': 3653, all: Infinity };
+function rangeFrom(range, first, last) { return Math.max(first, last - (RANGES[range] || 365)); }
+// A fuel's prices from `from` to `to` as steps: [day, price] where it changes, starting with the
+// price in effect on `from`; 0 (unknown) is left out.
+function steps(rows, f, from, to) {
+  const out = [];
+  let lastC = 0;
+  for (const r of rows) {
+    if (r[0] > to) break;
+    if (r[0] <= from) { lastC = r[f + 1] || lastC; continue; }
+    if (!out.length && lastC) out.push([from, lastC]);
+    if (r[f + 1] && r[f + 1] !== (out.length ? out[out.length - 1][1] : 0)) out.push([r[0], r[f + 1]]);
+  }
+  if (!out.length && lastC) out.push([from, lastC]);
+  return out;
+}
+function highLow(st) {
+  if (!st.length) return null;
+  let hi = st[0], lo = st[0];
+  for (const p of st) { if (p[1] > hi[1]) hi = p; if (p[1] < lo[1]) lo = p; }
+  return { hi: hi[1], hiDay: hi[0], lo: lo[1], loDay: lo[0] };
+}
+// Round tick values (hundredths) covering lo..hi in at most `n` steps of 0.1, 0.2, 0.25, 0.5, 1, 2,
+// 2.5, 5... dollars: the finest that fits.
+function niceTicks(lo, hi, n) {
+  if (!(hi > lo)) { hi = lo + 100; lo = Math.max(0, lo - 100); }
+  for (const s of [10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000]) {
+    const a = Math.floor(lo / s) * s, b = Math.ceil(hi / s) * s;
+    if ((b - a) / s <= n) { const out = []; for (let v = a; v <= b; v += s) out.push(v); return out; }
+  }
+  return [lo, hi];
+}// Month starts after `from` up to `to` for the time axis, every 1, 2, 3, 6, 12, 24 or 60 months so
+// that there are at most `maxTicks`: [day, label] (the year at January and for yearly steps).
+function monthTicks(from, to, maxTicks) {
+  const span = (to - from) / 30.4;
+  let step = 60;
+  for (const s of [1, 2, 3, 6, 12, 24, 60]) if (span / s <= maxTicks) { step = s; break; }
+  const a = ymdOf(from), out = [];
+  for (let idx = a.y * 12 + a.m; out.length < 100; idx++) {  // idx = year * 12 + month - 1, from the month after from's
+    const y = Math.floor(idx / 12), m = idx % 12 + 1, day = dayOf(y, m, 1);
+    if (day > to) break;
+    if (idx % step === 0) out.push([day, step >= 12 || m === 1 ? String(y) : lang === 'zh-TW' ? m + '月' : MONTHS[m - 1]]);
+  }
+  return out;
+}// The latest `n` rows with their changes from the row before, newest first.
+function recentRows(rows, n) {
+  const out = [];
+  for (let i = rows.length - 1; i >= 0 && out.length < n; i--) out.push({ row: rows[i], d: deltas(rows[i - 1] || null, rows[i]) });
+  return out;
+}
+// The chart choice: "<range>:<fuels>" (fuels: a bit mask, 92 = 1 ... diesel = 8).
+function parseView(s) {
+  const m = /^(3m|1y|3y|10y|all):(\d{1,2})$/.exec(String(s || ''));
+  const mask = m ? +m[2] : 15;
+  return { range: m ? m[1] : '1y', mask: mask >= 1 && mask <= 15 ? mask : 15 };
+}
+function viewString(v) { return v.range + ':' + v.mask; }
+// main.cpp's error codes ("timeout", "http:404", "net:12002") as words.
+function errorText(code) {
+  const [k, arg] = String(code || '').split(':');
+  return WORDS.en['e_' + k] !== undefined ? tr('e_' + k, arg) : tr('e_net', code);
+}
+
+// ---------- page ----------
+const $ = id => document.getElementById(id);
+const host = window.chrome && window.chrome.webview;
+let B = null;   // the boot message
+let P = { rows: [], fetching: false, lastStart: 0, lastEnd: 0, ok: true, error: '', due: 0, next: 0 };
+let V = parseView('');
+let toastTimer = 0;
+
+function send(m) {
+  if (host) host.postMessage(m);
+  else if (m === 'ready') setTimeout(() => {
+    receive({ t: 'boot', ui: /^zh/i.test(navigator.language) ? 'zh-TW' : 'en', version: '0.0.0', settings: { lang: 'auto', notify: true, notifySame: false, view: '1y:15' }, autostart: false, test: false });
+    receive({ t: 'prices', rows: [], fetching: false, lastStart: 0, lastEnd: 0, ok: true, error: '', due: 0, next: 0 });
+  }, 0);
+}
+function toast(text, bad) {
+  const t = $('toast');
+  t.textContent = text;
+  t.classList.toggle('bad', !!bad);
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+}
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+function svg(tag, attrs) { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
+function timeText(ms) {
+  const d = new Date(ms), hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  const day = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY);
+  return day === Math.floor(Date.UTC(new Date().getFullYear(), new Date().getMonth(), new Date().getDate()) / DAY) ? tr('today', hm) : dayText(day) + ' ' + hm;
+}
+function fuelColor(f) { return `var(--f${f})`; }
+
+function renderBanner() {
+  const s = situation(P.rows, taiwanDay(Date.now())), b = $('banner');
+  const latest = P.rows.length ? P.rows[P.rows.length - 1][0] : 0;
+  let t = '', sub = '';
+  if (!s.now && !s.next) t = tr('noData');
+  else if (s.next) t = tr('bannerNext', dayText(s.next[0]), summary(deltas(s.now, s.next)));
+  else {
+    t = tr('bannerNow', dayText(s.now[0]));
+    const due = dueMonday(Date.now());
+    sub = due > latest ? tr('bannerAwait', dayText(due)) : tr('bannerWhen', weekdayText(due + 6));
+  }
+  b.classList.toggle('news', !!s.next);
+  $('bannerT').textContent = t;
+  $('bannerS').textContent = sub;
+}
+function renderCards() {
+  const s = situation(P.rows, taiwanDay(Date.now())), box = $('cards');
+  box.replaceChildren();
+  const dPrev = deltas(s.prev, s.now), dNext = deltas(s.now, s.next);
+  for (let f = 0; f < FUELS; f++) {
+    const c = el('div', 'card fuel');
+    c.style.setProperty('--fc', fuelColor(f));
+    c.append(el('div', 'name', tr('f' + f)));
+    const p = el('div', 'price', s.now && s.now[f + 1] ? priceText(s.now[f + 1]) : '—');
+    p.append(el('small', '', tr('perLitre')));
+    c.append(p);
+    if (s.prev) c.append(el('div', 'delta ' + deltaClass(dPrev[f]), tr('vsLast', dPrev[f] ? deltaText(dPrev[f]) : tr('flat'))));
+    if (s.next) {
+      const n = el('div', 'next ' + deltaClass(dNext[f]), tr('nextWeek', dayText(s.next[0]), priceText(s.next[f + 1]), deltaText(dNext[f])));
+      c.append(n);
+    }
+    box.append(c);
+  }
+}
+function renderRanges() {
+  const box = $('ranges');
+  box.replaceChildren();
+  for (const r of Object.keys(RANGES)) {
+    const b = el('button', 'seg' + (V.range === r ? ' on' : ''), tr('r' + r));
+    b.dataset.range = r;
+    b.onclick = () => { V.range = r; send('set:view=' + viewString(V)); renderRanges(); renderChart(); };
+    box.append(b);
+  }
+}
+let chartState = null;  // what the hover needs: x scale and the steps
+function renderChart() {
+  const box = $('chartBox'), g = $('chart'), legend = $('legend');
+  const w = Math.max(200, box.clientWidth), h = Math.max(120, box.clientHeight);
+  g.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  g.replaceChildren();
+  legend.replaceChildren();
+  $('tip').hidden = true;
+  chartState = null;
+  if (!P.rows.length) return;
+  const last = Math.max(P.rows[P.rows.length - 1][0], taiwanDay(Date.now()));
+  const from = rangeFrom(V.range, P.rows[0][0], last);
+  const series = [];
+  for (let f = 0; f < FUELS; f++) {
+    const st = steps(P.rows, f, from, last), hl = highLow(st), on = !!(V.mask & (1 << f));
+    const lab = el('label'), cb = el('input');
+    lab.style.setProperty('--fc', fuelColor(f));
+    cb.type = 'checkbox';
+    cb.checked = on;
+    cb.dataset.fuel = String(f);
+    cb.onchange = () => { const m = cb.checked ? V.mask | (1 << f) : V.mask & ~(1 << f); if (!m) { cb.checked = true; return; } V.mask = m; send('set:view=' + viewString(V)); renderChart(); };
+    const txt = el('span');
+    const b = el('b', '', tr('s' + f));
+    txt.append(b, document.createTextNode(hl ? ' ' + tr('legendHL', priceText(hl.hi), priceText(hl.lo)) : ''));
+    lab.append(cb, el('span', 'sw'), txt);
+    legend.append(lab);
+    if (on && st.length) series.push({ f, st });
+  }
+  if (!series.length) return;
+  let lo = Infinity, hi = -Infinity;
+  for (const s of series) for (const p of s.st) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); }
+  const ticks = niceTicks(lo, hi, 6), y0 = ticks[0], y1 = ticks[ticks.length - 1];
+  const L = 44, R = 12, T = 8, Bm = 22;
+  const X = d => L + (d - from) / Math.max(1, last - from) * (w - L - R);
+  const Y = c => T + (1 - (c - y0) / Math.max(1, y1 - y0)) * (h - T - Bm);
+  for (const t of ticks) {
+    g.append(svg('line', { class: 'grid', x1: L, x2: w - R, y1: Y(t), y2: Y(t) }));
+    const tx = svg('text', { x: L - 6, y: Y(t) + 4, 'text-anchor': 'end' });
+    tx.textContent = (t / 100).toFixed(t % 100 ? (t % 10 ? 2 : 1) : 0);
+    g.append(tx);
+  }
+  for (const [d, label] of monthTicks(from, last, Math.max(3, Math.floor((w - L - R) / 70)))) {
+    g.append(svg('line', { class: 'grid', x1: X(d), x2: X(d), y1: T, y2: h - Bm }));
+    const tx = svg('text', { x: X(d), y: h - 6, 'text-anchor': 'middle' });
+    tx.textContent = label;
+    g.append(tx);
+  }
+  for (const s of series) {
+    let dpath = '';
+    s.st.forEach((p, i) => { dpath += (i ? `H${X(p[0]).toFixed(1)}V${Y(p[1]).toFixed(1)}` : `M${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`); });
+    dpath += `H${X(last).toFixed(1)}`;
+    g.append(svg('path', { class: 'line', d: dpath, stroke: fuelColor(s.f) }));
+  }
+  const cursor = svg('line', { class: 'cursor', x1: 0, x2: 0, y1: T, y2: h - Bm, visibility: 'hidden' });
+  g.append(cursor);
+  chartState = { from, last, L, R, w, series, cursor };
+}
+function onChartMove(e) {
+  const c = chartState, tip = $('tip');
+  if (!c) return;
+  const r = $('chart').getBoundingClientRect();
+  const x = e.clientX - r.left;
+  if (x < c.L || x > c.w - c.R) { tip.hidden = true; c.cursor.setAttribute('visibility', 'hidden'); return; }
+  const day = Math.round(c.from + (x - c.L) / (c.w - c.L - c.R) * (c.last - c.from));
+  c.cursor.setAttribute('x1', x);
+  c.cursor.setAttribute('x2', x);
+  c.cursor.setAttribute('visibility', 'visible');
+  // The row in effect that day: its date and the shown fuels' prices.
+  let row = null;
+  for (const rr of P.rows) { if (rr[0] > day) break; row = rr; }
+  tip.replaceChildren(el('div', '', dayText(row ? row[0] : day, true)));
+  for (const s of c.series) {
+    const line = el('div');
+    const name = el('i', '', tr('s' + s.f));
+    name.style.color = fuelColor(s.f);
+    line.append(name, el('span', '', row && row[s.f + 1] ? priceText(row[s.f + 1]) : '—'));
+    tip.append(line);
+  }
+  tip.hidden = false;
+  const tw = tip.offsetWidth;
+  tip.style.left = Math.min(Math.max(0, x + 12 > c.w - tw ? x - tw - 12 : x + 12), c.w - tw) + 'px';
+}
+function renderRecent() {
+  const t = $('recent'), today = taiwanDay(Date.now());
+  t.replaceChildren();
+  const head = el('tr');
+  head.append(el('th', '', tr('thFrom')));
+  for (let f = 0; f < FUELS; f++) head.append(el('th', '', tr('s' + f)));
+  t.append(head);
+  for (const { row, d } of recentRows(P.rows, 8)) {
+    const tr_ = el('tr', row[0] > today ? 'future' : '');
+    tr_.append(el('td', '', dayText(row[0], true)));
+    for (let f = 0; f < FUELS; f++) {
+      const td = el('td', '', row[f + 1] ? priceText(row[f + 1]) : '—');
+      td.append(el('small', deltaClass(d[f]), d[f] ? deltaText(d[f]) : '—'));
+      tr_.append(td);
+    }
+    t.append(tr_);
+  }
+}
+function renderSettings() {
+  const on = !!(B && B.settings.notify);
+  $('notify').checked = on;
+  $('notifySame').checked = !!(B && B.settings.notifySame);
+  $('notifySame').disabled = !on;
+  $('sameRow').classList.toggle('off', !on);
+  $('autostart').checked = !!(B && B.autostart);
+  $('autostart').disabled = !on;
+  $('autostartRow').classList.toggle('off', !on);
+}
+function renderStatus() {
+  const s = $('status');
+  let text;
+  if (P.fetching) text = tr('stChecking');
+  else if (!P.lastEnd) text = tr('stNever');
+  else if (P.ok) text = tr('stOk', timeText(P.lastEnd));
+  else text = tr('stFail', errorText(P.error), timeText(P.lastEnd));
+  s.textContent = text;
+  s.title = text;
+  s.classList.toggle('bad', !P.fetching && !!P.lastEnd && !P.ok);
+  $('checkNow').disabled = P.fetching;
+  $('foot').textContent = tr('foot', B ? B.version : '');
+}
+function applyLanguage() {
+  document.documentElement.lang = lang;
+  document.title = tr('appName');
+  document.querySelectorAll('[data-t]').forEach(e => { e.textContent = tr(e.dataset.t); });
+}
+function renderAll() { renderBanner(); renderCards(); renderRanges(); renderChart(); renderRecent(); renderSettings(); renderStatus(); }
+
+function receive(m) {
+  if (m.t === 'boot') {
+    const first = !B;
+    B = m;
+    setLanguage(m.ui);
+    $('lang').value = m.settings.lang;
+    if (first) V = parseView(m.settings.view);
+    applyLanguage();
+    renderAll();
+    document.body.classList.remove('loading');
+  } else if (m.t === 'prices') {
+    const before = P.rows.length ? P.rows[P.rows.length - 1][0] : 0;
+    P = Object.assign({}, m, { rows: normalizeRows(m.rows) });
+    const latest = P.rows.length ? P.rows[P.rows.length - 1][0] : 0;
+    if (before && latest > before) toast(tr('newPrices', dayText(latest)));
+    renderAll();
+  } else if (m.t === 'toast') {
+    toast(tr(m.key), true);
+  }
+}
+
+$('lang').onchange = () => send('lang:' + $('lang').value);
+$('notify').onchange = () => send('notify:' + ($('notify').checked ? 1 : 0));
+$('notifySame').onchange = () => { B.settings.notifySame = $('notifySame').checked; send('set:notifySame=' + ($('notifySame').checked ? 1 : 0)); };
+$('autostart').onchange = () => send('autostart:' + ($('autostart').checked ? 1 : 0));
+$('checkNow').onclick = () => send('check');
+$('open').onclick = () => send('open');
+$('chart').addEventListener('mousemove', onChartMove);
+$('chart').addEventListener('mouseleave', () => { $('tip').hidden = true; if (chartState) chartState.cursor.setAttribute('visibility', 'hidden'); });
+let resizeTimer = 0;
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderChart, 80); });
+document.addEventListener('keydown', e => { if (e.key === 'F5' || (e.ctrlKey && /^[rpfgu]$/i.test(e.key))) e.preventDefault(); });
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => e.preventDefault());
+if (host) host.addEventListener('message', e => receive(e.data));
+send('ready');
+</script>
+</body>
+</html>
